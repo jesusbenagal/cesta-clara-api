@@ -7,6 +7,7 @@ import { CatalogModule } from './catalog/catalog.module';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
 import { MercadonaModule } from './mercadona/mercadona.module';
+import { ProductsModule } from './products/products.module';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { MercadonaModule } from './mercadona/mercadona.module';
     HealthModule,
     MercadonaModule,
     CatalogModule,
+    ProductsModule,
   ],
 })
 export class AppModule {}
