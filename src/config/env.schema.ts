@@ -27,6 +27,14 @@ export const envSchema = z.object({
   MERCADONA_SYNC_ENABLED: z.coerce.boolean().default(false),
 
   MERCADONA_SYNC_REQUEST_DELAY_MS: z.coerce.number().int().min(0).default(250),
+
+  MERCADONA_REQUEST_MAX_RETRIES: z.coerce.number().int().min(0).default(3),
+
+  MERCADONA_REQUEST_RETRY_BASE_DELAY_MS: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .default(1000),
 });
 
 export type Env = z.infer<typeof envSchema>;

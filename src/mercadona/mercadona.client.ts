@@ -25,6 +25,8 @@ export class MercadonaClient {
 
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
+  private readonly maxRetries: number;
+  private readonly retryBaseDelayMs: number;
 
   constructor(private readonly configService: ConfigService) {
     this.baseUrl = this.configService
@@ -33,6 +35,14 @@ export class MercadonaClient {
 
     this.timeoutMs = this.configService.getOrThrow<number>(
       'MERCADONA_REQUEST_TIMEOUT_MS',
+    );
+
+    this.maxRetries = this.configService.getOrThrow<number>(
+      'MERCADONA_REQUEST_MAX_RETRIES',
+    );
+
+    this.retryBaseDelayMs = this.configService.getOrThrow<number>(
+      'MERCADONA_REQUEST_RETRY_BASE_DELAY_MS',
     );
   }
 
@@ -72,9 +82,37 @@ export class MercadonaClient {
     path: string,
     options: RequestOptions = {},
   ): Promise<T> {
-    const response = await this.requestWithResponse<T>(path, options);
+    let lastError: unknown;
 
-    return response.data;
+    for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
+      try {
+        const response = await this.requestWithResponse<T>(path, options);
+
+        return response.data;
+      } catch (error) {
+        lastError = error;
+
+        const shouldRetry = this.shouldRetry(error);
+
+        if (!shouldRetry || attempt === this.maxRetries) {
+          throw error;
+        }
+
+        const delayMs = this.retryBaseDelayMs * Math.pow(2, attempt);
+
+        this.logger.warn({
+          message: 'Retrying Mercadona request',
+          path,
+          attempt: attempt + 1,
+          nextAttempt: attempt + 2,
+          delayMs,
+        });
+
+        await this.delay(delayMs);
+      }
+    }
+
+    throw lastError;
   }
 
   private async requestWithResponse<T>(
@@ -172,5 +210,21 @@ export class MercadonaClient {
     }
 
     return headers;
+  }
+
+  private shouldRetry(error: unknown): boolean {
+    if (error instanceof NotFoundException) {
+      return false;
+    }
+
+    return true;
+  }
+
+  private delay(ms: number): Promise<void> {
+    if (ms <= 0) {
+      return Promise.resolve();
+    }
+
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 }

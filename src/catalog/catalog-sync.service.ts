@@ -108,8 +108,12 @@ export class CatalogSyncService {
 
         skippedProducts += mapped.skippedProducts;
 
-        await this.upsertCategories(postalCodeRow.id, mapped.categories);
+        const detailCategories = this.normalizeDetailCategories(
+          categoryCandidate,
+          mapped.categories,
+        );
 
+        await this.upsertCategories(postalCodeRow.id, detailCategories);
         for (const productCandidate of mapped.products) {
           seenProductExternalIds.add(productCandidate.externalId);
 
@@ -418,5 +422,21 @@ export class CatalogSyncService {
     }
 
     return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  private normalizeDetailCategories(
+    parentCategory: MercadonaCategoryCandidate,
+    detailCategories: MercadonaCategoryCandidate[],
+  ): MercadonaCategoryCandidate[] {
+    return detailCategories
+      .filter((category) => category.externalId !== parentCategory.externalId)
+      .map((category) => ({
+        ...category,
+        level: parentCategory.level + category.level,
+        parentExternalId:
+          category.parentExternalId === parentCategory.externalId
+            ? parentCategory.externalId
+            : category.parentExternalId,
+      }));
   }
 }
