@@ -3,11 +3,15 @@ import { ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 
 import { ChangePostalCodeDto } from './dto/change-postal-code.dto';
 import { MercadonaClient } from './mercadona.client';
+import { MercadonaMapper } from './mercadona.mapper';
 
 @ApiTags('mercadona')
 @Controller('mercadona')
 export class MercadonaController {
-  constructor(private readonly mercadonaClient: MercadonaClient) {}
+  constructor(
+    private readonly mercadonaClient: MercadonaClient,
+    private readonly mercadonaMapper: MercadonaMapper,
+  ) {}
 
   @Put('postal-code')
   @ApiOperation({
@@ -17,6 +21,32 @@ export class MercadonaController {
   })
   changePostalCode(@Body() dto: ChangePostalCodeDto) {
     return this.mercadonaClient.changePostalCode(dto.postalCode);
+  }
+
+  @Get('categories/mapped')
+  @ApiOperation({
+    summary: 'Obtener categorías de Mercadona normalizadas',
+  })
+  async getMappedCategories() {
+    const response = await this.mercadonaClient.getCategories();
+
+    return {
+      categories: this.mercadonaMapper.mapCategoriesResponse(response),
+    };
+  }
+
+  @Get('categories/:categoryId/mapped')
+  @ApiOperation({
+    summary: 'Obtener productos de una categoría normalizados',
+  })
+  @ApiParam({
+    name: 'categoryId',
+    example: '112',
+  })
+  async getMappedCategory(@Param('categoryId') categoryId: string) {
+    const category = await this.mercadonaClient.getCategory(categoryId);
+
+    return this.mercadonaMapper.mapCategoryWithProducts(category);
   }
 
   @Get('categories')
