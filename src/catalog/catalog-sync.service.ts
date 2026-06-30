@@ -1,4 +1,10 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import { and, eq, inArray, not, sql } from 'drizzle-orm';
@@ -260,6 +266,264 @@ export class CatalogSyncService {
         finishedAt,
       };
     }
+  }
+
+  async retryFailedCategories(jobId: string) {
+    const startedAt = new Date();
+
+    const [sourceJob] = await this.db
+      .select({
+        id: catalogSyncJobs.id,
+        postalCodeId: catalogSyncJobs.postalCodeId,
+        postalCode: postalCodes.code,
+        metadata: catalogSyncJobs.metadata,
+      })
+      .from(catalogSyncJobs)
+      .innerJoin(postalCodes, eq(catalogSyncJobs.postalCodeId, postalCodes.id))
+      .where(eq(catalogSyncJobs.id, jobId))
+      .limit(1);
+
+    if (!sourceJob) {
+      throw new NotFoundException('Catalog sync job not found');
+    }
+
+    const failedCategories = this.getFailedCategoriesFromMetadata(
+      sourceJob.metadata,
+    );
+
+    if (failedCategories.length === 0) {
+      throw new BadRequestException('This sync job has no failed categories');
+    }
+
+    const [retryJob] = await this.db
+      .insert(catalogSyncJobs)
+      .values({
+        postalCodeId: sourceJob.postalCodeId,
+        status: 'running',
+        startedAt,
+        metadata: {
+          retryOfJobId: sourceJob.id,
+          retryFailedCategoriesCount: failedCategories.length,
+        },
+      })
+      .returning();
+
+    const requestDelayMs = this.configService.getOrThrow<number>(
+      'MERCADONA_SYNC_REQUEST_DELAY_MS',
+    );
+
+    let totalProducts = 0;
+    let insertedProducts = 0;
+    let updatedProducts = 0;
+    let skippedProducts = 0;
+
+    const stillFailedCategories: FailedCategorySync[] = [];
+
+    try {
+      await this.mercadonaClient.changePostalCode(sourceJob.postalCode);
+
+      const categoryCandidates = await this.getCategoriesByExternalIds(
+        sourceJob.postalCodeId,
+        failedCategories.map((category) => category.externalId),
+      );
+
+      for (const categoryCandidate of categoryCandidates) {
+        await this.delay(requestDelayMs);
+
+        try {
+          this.logger.debug(
+            `Retrying Mercadona category ${categoryCandidate.externalId} - ${categoryCandidate.name}`,
+          );
+
+          const externalCategory = await this.mercadonaClient.getCategory(
+            categoryCandidate.externalId,
+          );
+
+          const mapped =
+            this.mercadonaMapper.mapCategoryWithProducts(externalCategory);
+
+          skippedProducts += mapped.skippedProducts;
+
+          const detailCategories = this.normalizeDetailCategories(
+            categoryCandidate,
+            mapped.categories,
+          );
+
+          await this.upsertCategories(sourceJob.postalCodeId, detailCategories);
+
+          for (const productCandidate of mapped.products) {
+            const result = await this.upsertProduct(
+              sourceJob.postalCodeId,
+              productCandidate,
+            );
+
+            totalProducts += 1;
+
+            if (result === 'inserted') {
+              insertedProducts += 1;
+            }
+
+            if (result === 'updated') {
+              updatedProducts += 1;
+            }
+          }
+        } catch (error) {
+          const errorMessage =
+            error instanceof Error
+              ? error.message
+              : 'Unknown category retry error';
+
+          stillFailedCategories.push({
+            externalId: categoryCandidate.externalId,
+            name: categoryCandidate.name,
+            errorMessage,
+          });
+
+          this.logger.warn({
+            message: 'Mercadona category retry failed',
+            externalId: categoryCandidate.externalId,
+            name: categoryCandidate.name,
+            errorMessage,
+          });
+        }
+      }
+
+      const isPartial = stillFailedCategories.length > 0;
+      const finishedAt = new Date();
+
+      await this.db
+        .update(catalogSyncJobs)
+        .set({
+          status: 'success',
+          finishedAt,
+          totalCategories: categoryCandidates.length,
+          totalProducts,
+          insertedProducts,
+          updatedProducts,
+          deactivatedProducts: 0,
+          metadata: {
+            retryOfJobId: sourceJob.id,
+            isRetry: true,
+            isPartial,
+            retriedCategoriesCount: categoryCandidates.length,
+            skippedProducts,
+            failedCategoriesCount: stillFailedCategories.length,
+            failedCategories: stillFailedCategories,
+            productDeactivationSkipped: true,
+          },
+        })
+        .where(eq(catalogSyncJobs.id, retryJob.id));
+
+      return {
+        jobId: retryJob.id,
+        retryOfJobId: sourceJob.id,
+        postalCode: sourceJob.postalCode,
+        status: 'success',
+        isPartial,
+        retriedCategoriesCount: categoryCandidates.length,
+        totalProducts,
+        insertedProducts,
+        updatedProducts,
+        deactivatedProducts: 0,
+        skippedProducts,
+        failedCategoriesCount: stillFailedCategories.length,
+        failedCategories: stillFailedCategories,
+        startedAt,
+        finishedAt,
+      };
+    } catch (error) {
+      const finishedAt = new Date();
+
+      const errorMessage =
+        error instanceof Error ? error.message : 'Unknown retry sync error';
+
+      await this.db
+        .update(catalogSyncJobs)
+        .set({
+          status: 'failed',
+          finishedAt,
+          errorMessage,
+        })
+        .where(eq(catalogSyncJobs.id, retryJob.id));
+
+      throw error;
+    }
+  }
+
+  private getFailedCategoriesFromMetadata(
+    metadata: unknown,
+  ): FailedCategorySync[] {
+    if (!metadata || typeof metadata !== 'object') {
+      return [];
+    }
+
+    const failedCategories = (metadata as { failedCategories?: unknown })
+      .failedCategories;
+
+    if (!Array.isArray(failedCategories)) {
+      return [];
+    }
+
+    return failedCategories
+      .map((category): FailedCategorySync | null => {
+        if (!category || typeof category !== 'object') {
+          return null;
+        }
+
+        const rawCategory = category as Record<string, unknown>;
+
+        if (
+          typeof rawCategory.externalId !== 'string' ||
+          typeof rawCategory.name !== 'string'
+        ) {
+          return null;
+        }
+
+        return {
+          externalId: rawCategory.externalId,
+          name: rawCategory.name,
+          errorMessage:
+            typeof rawCategory.errorMessage === 'string'
+              ? rawCategory.errorMessage
+              : 'Unknown previous error',
+        };
+      })
+      .filter((category): category is FailedCategorySync => category !== null);
+  }
+
+  private async getCategoriesByExternalIds(
+    postalCodeId: string,
+    externalIds: string[],
+  ): Promise<MercadonaCategoryCandidate[]> {
+    if (externalIds.length === 0) {
+      return [];
+    }
+
+    const rows = await this.db
+      .select({
+        externalId: categories.externalId,
+        name: categories.name,
+        parentExternalId: categories.parentExternalId,
+        level: categories.level,
+        sortOrder: categories.sortOrder,
+        rawData: categories.rawData,
+      })
+      .from(categories)
+      .where(
+        and(
+          eq(categories.postalCodeId, postalCodeId),
+          inArray(categories.externalId, externalIds),
+        ),
+      );
+
+    return rows.map((row) => ({
+      externalId: row.externalId,
+      name: row.name,
+      parentExternalId: row.parentExternalId,
+      level: row.level,
+      sortOrder: row.sortOrder,
+      rawData: row.rawData,
+    }));
   }
 
   private async upsertPostalCode(code: string) {

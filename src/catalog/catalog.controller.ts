@@ -80,4 +80,12 @@ export class CatalogController {
 
     return job;
   }
+
+  @Post('sync-jobs/:id/retry-failed-categories')
+  @ApiOperation({
+    summary: 'Reintentar categorías fallidas de un job de sincronización',
+  })
+  retryFailedCategories(@Param('id') id: string) {
+    return this.catalogSyncService.retryFailedCategories(id);
+  }
 }
