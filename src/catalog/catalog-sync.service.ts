@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   Logger,
@@ -73,6 +74,8 @@ export class CatalogSyncService {
     );
 
     const postalCodeRow = await this.upsertPostalCode(postalCode);
+
+    await this.ensureNoRunningSync(postalCodeRow.id);
 
     const [job] = await this.db
       .insert(catalogSyncJobs)
@@ -294,6 +297,8 @@ export class CatalogSyncService {
     if (failedCategories.length === 0) {
       throw new BadRequestException('This sync job has no failed categories');
     }
+
+    await this.ensureNoRunningSync(sourceJob.postalCodeId);
 
     const [retryJob] = await this.db
       .insert(catalogSyncJobs)
@@ -752,5 +757,29 @@ export class CatalogSyncService {
             ? parentCategory.externalId
             : category.parentExternalId,
       }));
+  }
+
+  private async ensureNoRunningSync(postalCodeId: string): Promise<void> {
+    const [runningJob] = await this.db
+      .select({
+        id: catalogSyncJobs.id,
+        startedAt: catalogSyncJobs.startedAt,
+      })
+      .from(catalogSyncJobs)
+      .where(
+        and(
+          eq(catalogSyncJobs.postalCodeId, postalCodeId),
+          eq(catalogSyncJobs.status, 'running'),
+        ),
+      )
+      .limit(1);
+
+    if (runningJob) {
+      throw new ConflictException({
+        message: 'A catalog sync is already running for this postal code',
+        runningJobId: runningJob.id,
+        startedAt: runningJob.startedAt,
+      });
+    }
   }
 }
