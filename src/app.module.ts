@@ -10,6 +10,7 @@ import { MercadonaModule } from './mercadona/mercadona.module';
 import { ProductsModule } from './products/products.module';
 import { CategoriesModule } from './categories/categories.module';
 import { ShoppingListsModule } from './shopping-lists/shopping-lists.module';
+import { PriceTrackingModule } from './price-tracking/price-tracking.module';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { ShoppingListsModule } from './shopping-lists/shopping-lists.module';
     ProductsModule,
     CategoriesModule,
     ShoppingListsModule,
+    PriceTrackingModule,
   ],
 })
 export class AppModule {}
