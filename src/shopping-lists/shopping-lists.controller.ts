@@ -13,6 +13,8 @@ import { AddShoppingListItemDto } from './dto/add-shopping-list-item.dto';
 import { CreateShoppingListDto } from './dto/create-shopping-list.dto';
 import { UpdateShoppingListItemDto } from './dto/update-shopping-list-item.dto';
 import { UpdateShoppingListDto } from './dto/update-shopping-list.dto';
+import { DuplicateShoppingListDto } from './dto/duplicate-shopping-list.dto';
+
 import { ShoppingListsService } from './shopping-lists.service';
 
 @ApiTags('shopping-lists')
@@ -34,18 +36,6 @@ export class ShoppingListsController {
   })
   findAll() {
     return this.shoppingListsService.findAll();
-  }
-
-  @Post(':id/refresh-prices')
-  @ApiOperation({
-    summary: 'Refrescar precios actuales de una lista',
-  })
-  @ApiParam({
-    name: 'id',
-    description: 'UUID interno de la lista.',
-  })
-  refreshPrices(@Param('id') id: string) {
-    return this.shoppingListsService.refreshPrices(id);
   }
 
   @Get(':id')
@@ -90,6 +80,30 @@ export class ShoppingListsController {
   })
   restore(@Param('id') id: string) {
     return this.shoppingListsService.restore(id);
+  }
+
+  @Post(':id/duplicate')
+  @ApiOperation({
+    summary: 'Duplicar lista de la compra',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'UUID interno de la lista.',
+  })
+  duplicate(@Param('id') id: string, @Body() dto: DuplicateShoppingListDto) {
+    return this.shoppingListsService.duplicate(id, dto);
+  }
+
+  @Post(':id/refresh-prices')
+  @ApiOperation({
+    summary: 'Refrescar precios actuales de una lista',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'UUID interno de la lista.',
+  })
+  refreshPrices(@Param('id') id: string) {
+    return this.shoppingListsService.refreshPrices(id);
   }
 
   @Delete(':id')

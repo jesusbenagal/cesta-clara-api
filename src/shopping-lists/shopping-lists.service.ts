@@ -14,6 +14,7 @@ import { AddShoppingListItemDto } from './dto/add-shopping-list-item.dto';
 import { CreateShoppingListDto } from './dto/create-shopping-list.dto';
 import { UpdateShoppingListItemDto } from './dto/update-shopping-list-item.dto';
 import { UpdateShoppingListDto } from './dto/update-shopping-list.dto';
+import { DuplicateShoppingListDto } from './dto/duplicate-shopping-list.dto';
 
 @Injectable()
 export class ShoppingListsService {
@@ -395,6 +396,53 @@ export class ShoppingListsService {
       deleted: true,
       id: deleted.id,
     };
+  }
+
+  async duplicate(id: string, dto: DuplicateShoppingListDto) {
+    const sourceList = await this.getShoppingListEntityOrFail(id);
+
+    const now = new Date();
+
+    const [duplicatedList] = await this.db
+      .insert(shoppingLists)
+      .values({
+        postalCodeId: sourceList.postalCodeId,
+        name: dto.name?.trim() || `${sourceList.name} (copia)`,
+        description: sourceList.description,
+        status: 'active',
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+
+    const sourceItems = await this.db
+      .select()
+      .from(shoppingListItems)
+      .where(eq(shoppingListItems.shoppingListId, id))
+      .orderBy(
+        asc(shoppingListItems.sortOrder),
+        asc(shoppingListItems.createdAt),
+      );
+
+    if (sourceItems.length > 0) {
+      await this.db.insert(shoppingListItems).values(
+        sourceItems.map((item) => ({
+          shoppingListId: duplicatedList.id,
+          productId: item.productId,
+          nameSnapshot: item.nameSnapshot,
+          priceSnapshotCents: item.priceSnapshotCents,
+          currentPriceCents: item.currentPriceCents,
+          quantity: item.quantity,
+          checked: (dto.resetChecked ?? true) ? false : item.checked,
+          sortOrder: item.sortOrder,
+          notes: item.notes,
+          createdAt: now,
+          updatedAt: now,
+        })),
+      );
+    }
+
+    return this.findOne(duplicatedList.id);
   }
 
   private async findPostalCodeOrFail(code: string) {
