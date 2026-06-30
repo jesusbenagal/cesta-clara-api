@@ -1,6 +1,6 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 
 import { DRIZZLE } from '../database/database.constants';
 import { Database } from '../database/database.types';
@@ -47,7 +47,7 @@ export class ShoppingListsService {
   }
 
   async findAll() {
-    return this.db
+    const lists = await this.db
       .select({
         id: shoppingLists.id,
         name: shoppingLists.name,
@@ -60,6 +60,51 @@ export class ShoppingListsService {
       .from(shoppingLists)
       .leftJoin(postalCodes, eq(shoppingLists.postalCodeId, postalCodes.id))
       .orderBy(desc(shoppingLists.updatedAt));
+
+    if (lists.length === 0) {
+      return [];
+    }
+
+    const listIds = lists.map((list) => list.id);
+
+    const items = await this.db
+      .select({
+        shoppingListId: shoppingListItems.shoppingListId,
+        priceSnapshotCents: shoppingListItems.priceSnapshotCents,
+        currentPriceCents: shoppingListItems.currentPriceCents,
+        quantity: shoppingListItems.quantity,
+        checked: shoppingListItems.checked,
+      })
+      .from(shoppingListItems)
+      .where(inArray(shoppingListItems.shoppingListId, listIds));
+
+    const itemsByListId = new Map<
+      string,
+      {
+        priceSnapshotCents: number;
+        currentPriceCents: number | null;
+        quantity: number;
+        checked: boolean;
+      }[]
+    >();
+
+    for (const item of items) {
+      const currentItems = itemsByListId.get(item.shoppingListId) ?? [];
+
+      currentItems.push({
+        priceSnapshotCents: item.priceSnapshotCents,
+        currentPriceCents: item.currentPriceCents,
+        quantity: item.quantity,
+        checked: item.checked,
+      });
+
+      itemsByListId.set(item.shoppingListId, currentItems);
+    }
+
+    return lists.map((list) => ({
+      ...list,
+      summary: this.buildSummary(itemsByListId.get(list.id) ?? []),
+    }));
   }
 
   async findOne(id: string) {
