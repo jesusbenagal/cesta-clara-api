@@ -20,6 +20,12 @@ import {
 } from '../mercadona/mercadona-normalized.types';
 import { CatalogSyncResult } from './catalog.types';
 
+type FailedCategorySync = {
+  externalId: string;
+  name: string;
+  errorMessage: string;
+};
+
 @Injectable()
 export class CatalogSyncService {
   private readonly logger = new Logger(CatalogSyncService.name);
@@ -92,53 +98,87 @@ export class CatalogSyncService {
       let updatedProducts = 0;
       let skippedProducts = 0;
 
+      const failedCategories: FailedCategorySync[] = [];
+
       for (const categoryCandidate of leafCategories) {
         await this.delay(requestDelayMs);
 
-        this.logger.debug(
-          `Syncing Mercadona category ${categoryCandidate.externalId} - ${categoryCandidate.name}`,
-        );
-
-        const externalCategory = await this.mercadonaClient.getCategory(
-          categoryCandidate.externalId,
-        );
-
-        const mapped =
-          this.mercadonaMapper.mapCategoryWithProducts(externalCategory);
-
-        skippedProducts += mapped.skippedProducts;
-
-        const detailCategories = this.normalizeDetailCategories(
-          categoryCandidate,
-          mapped.categories,
-        );
-
-        await this.upsertCategories(postalCodeRow.id, detailCategories);
-        for (const productCandidate of mapped.products) {
-          seenProductExternalIds.add(productCandidate.externalId);
-
-          const result = await this.upsertProduct(
-            postalCodeRow.id,
-            productCandidate,
+        try {
+          this.logger.debug(
+            `Syncing Mercadona category ${categoryCandidate.externalId} - ${categoryCandidate.name}`,
           );
 
-          totalProducts += 1;
+          const externalCategory = await this.mercadonaClient.getCategory(
+            categoryCandidate.externalId,
+          );
 
-          if (result === 'inserted') {
-            insertedProducts += 1;
-          }
+          const mapped =
+            this.mercadonaMapper.mapCategoryWithProducts(externalCategory);
 
-          if (result === 'updated') {
-            updatedProducts += 1;
+          skippedProducts += mapped.skippedProducts;
+
+          const detailCategories = this.normalizeDetailCategories(
+            categoryCandidate,
+            mapped.categories,
+          );
+
+          await this.upsertCategories(postalCodeRow.id, detailCategories);
+
+          for (const productCandidate of mapped.products) {
+            seenProductExternalIds.add(productCandidate.externalId);
+
+            const result = await this.upsertProduct(
+              postalCodeRow.id,
+              productCandidate,
+            );
+
+            totalProducts += 1;
+
+            if (result === 'inserted') {
+              insertedProducts += 1;
+            }
+
+            if (result === 'updated') {
+              updatedProducts += 1;
+            }
           }
+        } catch (error) {
+          const errorMessage =
+            error instanceof Error
+              ? error.message
+              : 'Unknown category sync error';
+
+          failedCategories.push({
+            externalId: categoryCandidate.externalId,
+            name: categoryCandidate.name,
+            errorMessage,
+          });
+
+          this.logger.warn({
+            message:
+              'Mercadona category sync failed. Continuing with next category.',
+            externalId: categoryCandidate.externalId,
+            name: categoryCandidate.name,
+            errorMessage,
+          });
         }
       }
+      let deactivatedProducts = 0;
 
-      const deactivatedProducts = await this.deactivateMissingProducts(
-        postalCodeRow.id,
-        [...seenProductExternalIds],
-      );
+      if (failedCategories.length === 0) {
+        deactivatedProducts = await this.deactivateMissingProducts(
+          postalCodeRow.id,
+          [...seenProductExternalIds],
+        );
+      } else {
+        this.logger.warn({
+          message:
+            'Skipping product deactivation because catalog sync finished partially.',
+          failedCategoriesCount: failedCategories.length,
+        });
+      }
 
+      const isPartial = failedCategories.length > 0;
       const finishedAt = new Date();
 
       await this.db
@@ -152,8 +192,12 @@ export class CatalogSyncService {
           updatedProducts,
           deactivatedProducts,
           metadata: {
+            isPartial,
             leafCategories: leafCategories.length,
             skippedProducts,
+            failedCategoriesCount: failedCategories.length,
+            failedCategories,
+            productDeactivationSkipped: isPartial,
           },
         })
         .where(eq(catalogSyncJobs.id, job.id));
@@ -166,12 +210,15 @@ export class CatalogSyncService {
         jobId: job.id,
         postalCode,
         status: 'success',
+        isPartial,
         totalCategories: categoryCandidates.length,
         totalProducts,
         insertedProducts,
         updatedProducts,
         deactivatedProducts,
         skippedProducts,
+        failedCategoriesCount: failedCategories.length,
+        failedCategories,
         startedAt,
         finishedAt,
       };
@@ -200,12 +247,15 @@ export class CatalogSyncService {
         jobId: job.id,
         postalCode,
         status: 'failed',
+        isPartial: false,
         totalCategories: 0,
         totalProducts: 0,
         insertedProducts: 0,
         updatedProducts: 0,
         deactivatedProducts: 0,
         skippedProducts: 0,
+        failedCategoriesCount: 0,
+        failedCategories: [],
         startedAt,
         finishedAt,
       };
