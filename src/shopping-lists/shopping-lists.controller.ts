@@ -106,6 +106,18 @@ export class ShoppingListsController {
     return this.shoppingListsService.refreshPrices(id);
   }
 
+  @Delete(':id/checked-items')
+  @ApiOperation({
+    summary: 'Eliminar items marcados como comprados',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'UUID interno de la lista.',
+  })
+  clearCheckedItems(@Param('id') id: string) {
+    return this.shoppingListsService.clearCheckedItems(id);
+  }
+
   @Delete(':id')
   @ApiOperation({
     summary: 'Eliminar lista de la compra definitivamente',

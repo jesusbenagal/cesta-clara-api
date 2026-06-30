@@ -445,6 +445,32 @@ export class ShoppingListsService {
     return this.findOne(duplicatedList.id);
   }
 
+  async clearCheckedItems(id: string) {
+    await this.ensureShoppingListExists(id);
+
+    const deletedItems = await this.db
+      .delete(shoppingListItems)
+      .where(
+        and(
+          eq(shoppingListItems.shoppingListId, id),
+          eq(shoppingListItems.checked, true),
+        ),
+      )
+      .returning({
+        id: shoppingListItems.id,
+        nameSnapshot: shoppingListItems.nameSnapshot,
+      });
+
+    await this.touchShoppingList(id);
+
+    return {
+      shoppingListId: id,
+      deletedCount: deletedItems.length,
+      deletedItems,
+      list: await this.findOne(id),
+    };
+  }
+
   private async findPostalCodeOrFail(code: string) {
     const [postalCodeRow] = await this.db
       .select()
