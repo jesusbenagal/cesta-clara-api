@@ -278,6 +278,79 @@ export class ShoppingListsService {
     };
   }
 
+  async refreshPrices(id: string) {
+    await this.ensureShoppingListExists(id);
+
+    const now = new Date();
+
+    const items = await this.db
+      .select({
+        itemId: shoppingListItems.id,
+        productId: shoppingListItems.productId,
+        nameSnapshot: shoppingListItems.nameSnapshot,
+        previousCurrentPriceCents: shoppingListItems.currentPriceCents,
+        productPriceCents: products.priceCents,
+      })
+      .from(shoppingListItems)
+      .innerJoin(products, eq(shoppingListItems.productId, products.id))
+      .where(eq(shoppingListItems.shoppingListId, id));
+
+    const changes: {
+      itemId: string;
+      productId: string | null;
+      name: string;
+      previousPriceCents: number | null;
+      currentPriceCents: number;
+      differenceCents: number | null;
+      previousPrice: number | null;
+      currentPrice: number;
+      difference: number | null;
+    }[] = [];
+
+    for (const item of items) {
+      await this.db
+        .update(shoppingListItems)
+        .set({
+          currentPriceCents: item.productPriceCents,
+          updatedAt: now,
+        })
+        .where(eq(shoppingListItems.id, item.itemId));
+
+      const differenceCents =
+        item.previousCurrentPriceCents === null
+          ? null
+          : item.productPriceCents - item.previousCurrentPriceCents;
+
+      changes.push({
+        itemId: item.itemId,
+        productId: item.productId,
+        name: item.nameSnapshot,
+        previousPriceCents: item.previousCurrentPriceCents,
+        currentPriceCents: item.productPriceCents,
+        differenceCents,
+        previousPrice:
+          item.previousCurrentPriceCents === null
+            ? null
+            : this.centsToEuros(item.previousCurrentPriceCents),
+        currentPrice: this.centsToEuros(item.productPriceCents),
+        difference:
+          differenceCents === null ? null : this.centsToEuros(differenceCents),
+      });
+    }
+
+    await this.touchShoppingList(id);
+
+    return {
+      shoppingListId: id,
+      updatedItems: items.length,
+      changedItems: changes.filter(
+        (change) =>
+          change.differenceCents !== null && change.differenceCents !== 0,
+      ),
+      list: await this.findOne(id),
+    };
+  }
+
   private async findPostalCodeOrFail(code: string) {
     const [postalCodeRow] = await this.db
       .select()

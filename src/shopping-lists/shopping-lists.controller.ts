@@ -36,6 +36,18 @@ export class ShoppingListsController {
     return this.shoppingListsService.findAll();
   }
 
+  @Post(':id/refresh-prices')
+  @ApiOperation({
+    summary: 'Refrescar precios actuales de una lista',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'UUID interno de la lista.',
+  })
+  refreshPrices(@Param('id') id: string) {
+    return this.shoppingListsService.refreshPrices(id);
+  }
+
   @Get(':id')
   @ApiOperation({
     summary: 'Obtener lista de la compra con items',
