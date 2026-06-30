@@ -4,6 +4,7 @@ import {
   integer,
   pgTable,
   text,
+  uniqueIndex,
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
@@ -26,24 +27,21 @@ export const shoppingListItems = pgTable(
     }),
 
     nameSnapshot: varchar('name_snapshot', { length: 500 }).notNull(),
-
     priceSnapshotCents: integer('price_snapshot_cents').notNull(),
-
     currentPriceCents: integer('current_price_cents'),
-
     quantity: integer('quantity').default(1).notNull(),
-
     checked: boolean('checked').default(false).notNull(),
-
     sortOrder: integer('sort_order').default(0).notNull(),
-
     notes: text('notes'),
 
     ...timestamps,
   },
   (table) => [
     index('shopping_list_items_list_idx').on(table.shoppingListId),
-
     index('shopping_list_items_product_idx').on(table.productId),
+    uniqueIndex('shopping_list_items_list_product_unique_idx').on(
+      table.shoppingListId,
+      table.productId,
+    ),
   ],
 );

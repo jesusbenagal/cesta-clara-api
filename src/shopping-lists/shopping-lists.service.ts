@@ -169,7 +169,37 @@ export class ShoppingListsService {
       throw new NotFoundException('Product not found for this shopping list');
     }
 
+    const quantityToAdd = dto.quantity ?? 1;
     const now = new Date();
+
+    const [existingItem] = await this.db
+      .select()
+      .from(shoppingListItems)
+      .where(
+        and(
+          eq(shoppingListItems.shoppingListId, shoppingListId),
+          eq(shoppingListItems.productId, product.id),
+        ),
+      )
+      .limit(1);
+
+    if (existingItem) {
+      const [updatedItem] = await this.db
+        .update(shoppingListItems)
+        .set({
+          quantity: existingItem.quantity + quantityToAdd,
+          currentPriceCents: product.priceCents,
+          checked: false,
+          notes: dto.notes ?? existingItem.notes,
+          updatedAt: now,
+        })
+        .where(eq(shoppingListItems.id, existingItem.id))
+        .returning();
+
+      await this.touchShoppingList(shoppingListId);
+
+      return this.mapShoppingListItemResponse(updatedItem);
+    }
 
     const [item] = await this.db
       .insert(shoppingListItems)
@@ -179,7 +209,7 @@ export class ShoppingListsService {
         nameSnapshot: product.displayName ?? product.name,
         priceSnapshotCents: product.priceCents,
         currentPriceCents: product.priceCents,
-        quantity: dto.quantity ?? 1,
+        quantity: quantityToAdd,
         checked: false,
         sortOrder: 0,
         notes: dto.notes,
@@ -190,14 +220,7 @@ export class ShoppingListsService {
 
     await this.touchShoppingList(shoppingListId);
 
-    return {
-      ...item,
-      priceSnapshot: this.centsToEuros(item.priceSnapshotCents),
-      currentPrice:
-        item.currentPriceCents === null
-          ? null
-          : this.centsToEuros(item.currentPriceCents),
-    };
+    return this.mapShoppingListItemResponse(item);
   }
 
   async updateItem(
@@ -339,5 +362,19 @@ export class ShoppingListsService {
 
   private centsToEuros(cents: number): number {
     return Number((cents / 100).toFixed(2));
+  }
+
+  private mapShoppingListItemResponse(item: {
+    priceSnapshotCents: number;
+    currentPriceCents: number | null;
+  }) {
+    return {
+      ...item,
+      priceSnapshot: this.centsToEuros(item.priceSnapshotCents),
+      currentPrice:
+        item.currentPriceCents === null
+          ? null
+          : this.centsToEuros(item.currentPriceCents),
+    };
   }
 }

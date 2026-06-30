@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "shopping_list_items_list_product_unique_idx" ON "shopping_list_items" USING btree ("shopping_list_id","product_id");
