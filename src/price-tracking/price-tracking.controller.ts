@@ -1,8 +1,9 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Query, Param } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { PriceChangesQueryDto } from './dto/price-changes-query.dto';
 import { PriceTrackingService } from './price-tracking.service';
+import { ProductPriceTimelineQueryDto } from './dto/product-price-timeline-query.dto';
 
 @ApiTags('price-tracking')
 @Controller('price-tracking')
@@ -39,5 +40,16 @@ export class PriceTrackingController {
   })
   getSummary(@Query() query: PriceChangesQueryDto) {
     return this.priceTrackingService.getSummary(query);
+  }
+
+  @Get('products/:productId/timeline')
+  @ApiOperation({
+    summary: 'Consultar timeline de precio de un producto para gráficas',
+  })
+  getProductTimeline(
+    @Param('productId') productId: string,
+    @Query() query: ProductPriceTimelineQueryDto,
+  ) {
+    return this.priceTrackingService.getProductTimeline(productId, query);
   }
 }

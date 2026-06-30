@@ -1,10 +1,12 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { sql } from 'drizzle-orm';
+import { and, asc, eq, gte, sql, type SQL } from 'drizzle-orm';
 
 import { DRIZZLE } from '../database/database.constants';
 import { Database } from '../database/database.types';
+import { postalCodes, productPriceHistory, products } from '../database/schema';
 import { PriceChangesQueryDto } from './dto/price-changes-query.dto';
+import { ProductPriceTimelineQueryDto } from './dto/product-price-timeline-query.dto';
 
 type PriceChangeDirection = 'all' | 'increase' | 'decrease';
 
@@ -80,6 +82,103 @@ export class PriceTrackingService {
       totalAbsoluteDifference: this.centsToEuros(totalAbsoluteDifferenceCents),
       biggestIncreases: increases.slice(0, 10),
       biggestDecreases: decreases.slice(0, 10),
+    };
+  }
+
+  async getProductTimeline(
+    productId: string,
+    query: ProductPriceTimelineQueryDto,
+  ) {
+    const postalCode =
+      query.postalCode ??
+      this.configService.getOrThrow<string>('MERCADONA_DEFAULT_POSTAL_CODE');
+
+    const days = query.days ?? 365;
+
+    const fromDate = new Date();
+    fromDate.setDate(fromDate.getDate() - days);
+
+    const [product] = await this.db
+      .select({
+        id: products.id,
+        externalId: products.externalId,
+        name: products.name,
+        displayName: products.displayName,
+        thumbnailUrl: products.thumbnailUrl,
+        currentPriceCents: products.priceCents,
+        currentUnitPriceCents: products.unitPriceCents,
+        unitName: products.unitName,
+        currency: products.currency,
+        postalCode: postalCodes.code,
+        updatedAt: products.updatedAt,
+      })
+      .from(products)
+      .innerJoin(postalCodes, eq(products.postalCodeId, postalCodes.id))
+      .where(and(eq(products.id, productId), eq(postalCodes.code, postalCode)))
+      .limit(1);
+
+    if (!product) {
+      throw new NotFoundException('Product not found');
+    }
+
+    const conditions: SQL[] = [
+      eq(productPriceHistory.productId, productId),
+      eq(postalCodes.code, postalCode),
+      gte(productPriceHistory.recordedAt, fromDate),
+    ];
+
+    const historyRows = await this.db
+      .select({
+        priceCents: productPriceHistory.priceCents,
+        unitPriceCents: productPriceHistory.unitPriceCents,
+        currency: productPriceHistory.currency,
+        source: productPriceHistory.source,
+        recordedAt: productPriceHistory.recordedAt,
+      })
+      .from(productPriceHistory)
+      .innerJoin(
+        postalCodes,
+        eq(productPriceHistory.postalCodeId, postalCodes.id),
+      )
+      .where(and(...conditions))
+      .orderBy(asc(productPriceHistory.recordedAt));
+
+    const points = historyRows.map((row) => ({
+      recordedAt: row.recordedAt,
+      priceCents: row.priceCents,
+      price: this.centsToEuros(row.priceCents),
+      unitPriceCents: row.unitPriceCents,
+      unitPrice:
+        row.unitPriceCents === null
+          ? null
+          : this.centsToEuros(row.unitPriceCents),
+      currency: row.currency,
+      source: row.source,
+    }));
+
+    return {
+      product: {
+        id: product.id,
+        externalId: product.externalId,
+        name: product.name,
+        displayName: product.displayName,
+        thumbnailUrl: product.thumbnailUrl,
+        currentPriceCents: product.currentPriceCents,
+        currentPrice: this.centsToEuros(product.currentPriceCents),
+        currentUnitPriceCents: product.currentUnitPriceCents,
+        currentUnitPrice:
+          product.currentUnitPriceCents === null
+            ? null
+            : this.centsToEuros(product.currentUnitPriceCents),
+        unitName: product.unitName,
+        currency: product.currency,
+        postalCode: product.postalCode,
+        updatedAt: product.updatedAt,
+      },
+      days,
+      totalPoints: points.length,
+      points,
+      summary: this.buildTimelineSummary(points),
     };
   }
 
@@ -227,5 +326,62 @@ export class PriceTrackingService {
 
   private centsToEuros(cents: number): number {
     return Number((cents / 100).toFixed(2));
+  }
+
+  private buildTimelineSummary(
+    points: {
+      priceCents: number;
+      price: number;
+      recordedAt: Date | string;
+    }[],
+  ) {
+    if (points.length === 0) {
+      return {
+        firstPrice: null,
+        lastPrice: null,
+        minPrice: null,
+        maxPrice: null,
+        difference: null,
+        differencePercent: null,
+        hasChanges: false,
+      };
+    }
+
+    const firstPoint = points[0];
+    const lastPoint = points[points.length - 1];
+
+    const prices = points.map((point) => point.priceCents);
+
+    const minPriceCents = Math.min(...prices);
+    const maxPriceCents = Math.max(...prices);
+    const differenceCents = lastPoint.priceCents - firstPoint.priceCents;
+
+    return {
+      firstPriceCents: firstPoint.priceCents,
+      firstPrice: this.centsToEuros(firstPoint.priceCents),
+      firstRecordedAt: firstPoint.recordedAt,
+
+      lastPriceCents: lastPoint.priceCents,
+      lastPrice: this.centsToEuros(lastPoint.priceCents),
+      lastRecordedAt: lastPoint.recordedAt,
+
+      minPriceCents,
+      minPrice: this.centsToEuros(minPriceCents),
+
+      maxPriceCents,
+      maxPrice: this.centsToEuros(maxPriceCents),
+
+      differenceCents,
+      difference: this.centsToEuros(differenceCents),
+
+      differencePercent:
+        firstPoint.priceCents === 0
+          ? null
+          : Number(
+              ((differenceCents / firstPoint.priceCents) * 100).toFixed(2),
+            ),
+
+      hasChanges: new Set(prices).size > 1,
+    };
   }
 }
