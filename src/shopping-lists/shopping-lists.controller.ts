@@ -68,6 +68,42 @@ export class ShoppingListsController {
     return this.shoppingListsService.update(id, dto);
   }
 
+  @Post(':id/archive')
+  @ApiOperation({
+    summary: 'Archivar lista de la compra',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'UUID interno de la lista.',
+  })
+  archive(@Param('id') id: string) {
+    return this.shoppingListsService.archive(id);
+  }
+
+  @Post(':id/restore')
+  @ApiOperation({
+    summary: 'Restaurar lista de la compra archivada',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'UUID interno de la lista.',
+  })
+  restore(@Param('id') id: string) {
+    return this.shoppingListsService.restore(id);
+  }
+
+  @Delete(':id')
+  @ApiOperation({
+    summary: 'Eliminar lista de la compra definitivamente',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'UUID interno de la lista.',
+  })
+  remove(@Param('id') id: string) {
+    return this.shoppingListsService.remove(id);
+  }
+
   @Post(':id/items')
   @ApiOperation({
     summary: 'Añadir producto a la lista',

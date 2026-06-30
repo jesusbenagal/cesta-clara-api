@@ -351,6 +351,52 @@ export class ShoppingListsService {
     };
   }
 
+  async archive(id: string) {
+    await this.ensureShoppingListExists(id);
+
+    const [updated] = await this.db
+      .update(shoppingLists)
+      .set({
+        status: 'archived',
+        updatedAt: new Date(),
+      })
+      .where(eq(shoppingLists.id, id))
+      .returning();
+
+    return updated;
+  }
+
+  async restore(id: string) {
+    await this.ensureShoppingListExists(id);
+
+    const [updated] = await this.db
+      .update(shoppingLists)
+      .set({
+        status: 'active',
+        updatedAt: new Date(),
+      })
+      .where(eq(shoppingLists.id, id))
+      .returning();
+
+    return updated;
+  }
+
+  async remove(id: string) {
+    await this.ensureShoppingListExists(id);
+
+    const [deleted] = await this.db
+      .delete(shoppingLists)
+      .where(eq(shoppingLists.id, id))
+      .returning({
+        id: shoppingLists.id,
+      });
+
+    return {
+      deleted: true,
+      id: deleted.id,
+    };
+  }
+
   private async findPostalCodeOrFail(code: string) {
     const [postalCodeRow] = await this.db
       .select()
