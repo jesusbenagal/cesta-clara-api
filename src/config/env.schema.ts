@@ -1,5 +1,11 @@
 import { z } from 'zod';
 
+const booleanFromEnv = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .transform((value) => value === 'true');
+
 export const envSchema = z.object({
   NODE_ENV: z
     .enum(['local', 'development', 'test', 'production'])
@@ -24,7 +30,7 @@ export const envSchema = z.object({
 
   MERCADONA_SYNC_CRON: z.string().default('0 3 * * *'),
 
-  MERCADONA_SYNC_ENABLED: z.coerce.boolean().default(false),
+  MERCADONA_SYNC_ENABLED: booleanFromEnv,
 
   MERCADONA_SYNC_REQUEST_DELAY_MS: z.coerce.number().int().min(0).default(250),
 
@@ -35,6 +41,9 @@ export const envSchema = z.object({
     .int()
     .min(0)
     .default(1000),
+
+  SYNC_API_KEY: z.string().min(16).optional(),
+  APP_CORS_ORIGINS: z.string().default('http://localhost:5173'),
 });
 
 export type Env = z.infer<typeof envSchema>;

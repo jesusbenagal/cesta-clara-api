@@ -48,6 +48,15 @@ export class CatalogSyncService implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
+    const enabled = this.configService.getOrThrow<boolean>(
+      'MERCADONA_SYNC_ENABLED',
+    );
+
+    if (!enabled) {
+      this.logger.log('Mercadona catalog sync cron is disabled');
+      return;
+    }
+
     this.registerCatalogSyncCron();
   }
 

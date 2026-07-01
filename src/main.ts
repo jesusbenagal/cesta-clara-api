@@ -5,7 +5,14 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 
 import { AppModule } from './app.module';
 
-async function bootstrap() {
+function parseCorsOrigins(rawOrigins: string): string[] {
+  return rawOrigins
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+}
+
+async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
 
   app.setGlobalPrefix('api');
@@ -17,8 +24,16 @@ async function bootstrap() {
     }),
   );
 
+  const configService = app.get(ConfigService);
+
+  const corsOrigins = parseCorsOrigins(
+    configService.get<string>('APP_CORS_ORIGINS') ?? 'http://localhost:5173',
+  );
+
   app.enableCors({
-    origin: 'http://localhost:5173',
+    origin: corsOrigins,
+    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'x-api-key'],
   });
 
   const swaggerConfig = new DocumentBuilder()
@@ -36,10 +51,9 @@ async function bootstrap() {
 
   SwaggerModule.setup('docs', app, documentFactory);
 
-  const configService = app.get(ConfigService);
   const port = configService.getOrThrow<number>('PORT');
 
-  await app.listen(port);
+  await app.listen(port, '0.0.0.0');
 }
 
-bootstrap();
+void bootstrap();
