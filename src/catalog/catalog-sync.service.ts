@@ -5,9 +5,11 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Cron } from '@nestjs/schedule';
+import { SchedulerRegistry } from '@nestjs/schedule';
+import { CronJob } from 'cron';
 import { and, eq, inArray, not, sql } from 'drizzle-orm';
 
 import { DRIZZLE } from '../database/database.constants';
@@ -34,7 +36,7 @@ type FailedCategorySync = {
 };
 
 @Injectable()
-export class CatalogSyncService {
+export class CatalogSyncService implements OnModuleInit {
   private readonly logger = new Logger(CatalogSyncService.name);
 
   constructor(
@@ -42,16 +44,59 @@ export class CatalogSyncService {
     private readonly configService: ConfigService,
     private readonly mercadonaClient: MercadonaClient,
     private readonly mercadonaMapper: MercadonaMapper,
+    private readonly schedulerRegistry: SchedulerRegistry,
   ) {}
 
-  @Cron('0 3 * * *')
-  async syncCatalogByCron(): Promise<void> {
-    const enabled = this.configService.get<boolean>(
+  onModuleInit(): void {
+    this.registerCatalogSyncCron();
+  }
+
+  private registerCatalogSyncCron(): void {
+    const cronExpression =
+      this.configService.get<string>('MERCADONA_SYNC_CRON') ?? '0 0 3 * * *';
+
+    const jobName = 'mercadona-catalog-sync';
+
+    const existingJobs = this.schedulerRegistry.getCronJobs();
+
+    if (existingJobs.has(jobName)) {
+      this.schedulerRegistry.deleteCronJob(jobName);
+    }
+
+    const job = CronJob.from({
+      cronTime: cronExpression,
+      onTick: () => {
+        void this.handleCatalogSyncCron();
+      },
+      start: false,
+      timeZone: 'Europe/Madrid',
+    });
+
+    this.schedulerRegistry.addCronJob(jobName, job);
+    job.start();
+
+    this.logger.log({
+      message: 'Mercadona catalog sync cron registered',
+      jobName,
+      cronExpression,
+      timeZone: 'Europe/Madrid',
+    });
+  }
+
+  private async handleCatalogSyncCron(): Promise<void> {
+    const enabled = this.configService.getOrThrow<boolean>(
       'MERCADONA_SYNC_ENABLED',
-      false,
     );
 
+    this.logger.log({
+      message: 'Mercadona catalog sync cron triggered',
+      enabled,
+    });
+
     if (!enabled) {
+      this.logger.log(
+        'Mercadona catalog sync cron skipped because it is disabled',
+      );
       return;
     }
 
@@ -59,7 +104,15 @@ export class CatalogSyncService {
       'MERCADONA_DEFAULT_POSTAL_CODE',
     );
 
-    await this.syncCatalog(postalCode);
+    try {
+      await this.syncCatalog(postalCode);
+    } catch (error) {
+      this.logger.error({
+        message: 'Mercadona catalog sync cron failed',
+        errorMessage:
+          error instanceof Error ? error.message : 'Unknown cron sync error',
+      });
+    }
   }
 
   async syncCatalog(postalCodeInput?: string): Promise<CatalogSyncResult> {
