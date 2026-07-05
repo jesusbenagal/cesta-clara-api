@@ -1,0 +1,105 @@
+name: Catalog Sync
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * *'
+      timezone: 'Europe/Madrid'
+
+jobs:
+  sync-catalog:
+    name: Trigger catalog sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Warm up Render service
+        env:
+          SYNC_API_BASE_URL: ${{ secrets.SYNC_API_BASE_URL }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$SYNC_API_BASE_URL" ]; then
+            echo "SYNC_API_BASE_URL secret is missing"
+            exit 1
+          fi
+
+          BASE_URL="${SYNC_API_BASE_URL%/}"
+          HEALTH_URL="$BASE_URL/api/health"
+
+          echo "Warming up Render service..."
+          echo "Health URL: $HEALTH_URL"
+
+          max_attempts=10
+          sleep_seconds=30
+
+          for attempt in $(seq 1 "$max_attempts"); do
+            echo "Health check attempt $attempt/$max_attempts"
+
+            http_code="$(curl --silent --show-error --location \
+              --max-time 25 \
+              --output /tmp/health-response.txt \
+              --write-out "%{http_code}" \
+              "$HEALTH_URL" || true)"
+
+            echo "HTTP status: $http_code"
+
+            if [ "$http_code" -ge 200 ] && [ "$http_code" -lt 300 ]; then
+              echo "Render service is awake"
+              cat /tmp/health-response.txt || true
+              exit 0
+            fi
+
+            echo "Service is not ready yet. Waiting ${sleep_seconds}s..."
+            sleep "$sleep_seconds"
+          done
+
+          echo "Render service did not become healthy"
+          echo "Last response body:"
+          cat /tmp/health-response.txt || true
+          exit 1
+
+      - name: Trigger scheduled catalog sync
+        env:
+          SYNC_API_BASE_URL: ${{ secrets.SYNC_API_BASE_URL }}
+          SYNC_API_KEY: ${{ secrets.SYNC_API_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$SYNC_API_BASE_URL" ]; then
+            echo "SYNC_API_BASE_URL secret is missing"
+            exit 1
+          fi
+
+          if [ -z "$SYNC_API_KEY" ]; then
+            echo "SYNC_API_KEY secret is missing"
+            exit 1
+          fi
+
+          BASE_URL="${SYNC_API_BASE_URL%/}"
+          SYNC_URL="$BASE_URL/api/catalog/sync/scheduled"
+
+          echo "Triggering catalog sync..."
+          echo "Sync URL: $SYNC_URL"
+
+          response="$(curl --silent --show-error --location \
+            --request POST "$SYNC_URL" \
+            --max-time 60 \
+            --header "Content-Type: application/json" \
+            --header "x-api-key: $SYNC_API_KEY" \
+            --data '{"postalCode":"28001"}' \
+            --write-out "\n%{http_code}")"
+
+          http_code="$(echo "$response" | tail -n1)"
+          body="$(echo "$response" | sed '$d')"
+
+          echo "HTTP status: $http_code"
+          echo "Response body:"
+          echo "$body"
+
+          if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
+            echo "Catalog sync trigger failed"
+            exit 1
+          fi
+
+          echo "Catalog sync trigger accepted"
